@@ -279,15 +279,45 @@ func rasterize(cellValues []int, combination [3]hslColor, renderSize int) *image
 	spotUniform := image.NewUniform(combination[2].rgba())
 
 	rasterizer := vector.NewRasterizer(renderSize, renderSize)
+	// The frozen images use one rounding per interpolation. A platform's
+	// choice of fused multiply-add in vector.CubeTo can shift a covered
+	// pixel by one channel value. Trace the same segments explicitly.
+	curve := func(x1, y1, x2, y2, x3, y3 float32) {
+		x0, y0 := rasterizer.Pen()
+		bend := func(x, y float32) float32 {
+			dx, dy := x0-2*x+x3, y0-2*y+y3
+			return float32(float64(dx)*float64(dx) + float64(float32(dy*dy)))
+		}
+		// Use the rasterizer's flatness criterion and subdivision count.
+		flatness := max(bend(x1, y1), bend(x2, y2))
+		steps := 1 + int(math.Sqrt(math.Sqrt(3*float64(flatness))))
+		step := 1 / float32(steps)
+		t := float32(0)
+		coordinate := func(a, b, c, d float32) float32 {
+			mix := func(a, b float32) float32 {
+				// The product of two float32 values fits exactly in float64.
+				return float32(float64(a) + float64(t)*float64(b-a))
+			}
+			middle := mix(b, c)
+			left := mix(mix(a, b), middle)
+			right := mix(middle, mix(c, d))
+			return mix(left, right)
+		}
+		for i := 1; i < steps; i++ {
+			t += step
+			rasterizer.LineTo(coordinate(x0, x1, x2, x3), coordinate(y0, y1, y2, y3))
+		}
+		rasterizer.LineTo(x3, y3)
+	}
 	// circle path approximated by four cubic beziers with the standard kappa control offset
 	fillCircle := func(cx float64, cy float64, r float64) {
 		const kappa = 0.5522847498307936
 		k := r * kappa
 		rasterizer.MoveTo(float32(cx+r), float32(cy))
-		rasterizer.CubeTo(float32(cx+r), float32(cy+k), float32(cx+k), float32(cy+r), float32(cx), float32(cy+r))
-		rasterizer.CubeTo(float32(cx-k), float32(cy+r), float32(cx-r), float32(cy+k), float32(cx-r), float32(cy))
-		rasterizer.CubeTo(float32(cx-r), float32(cy-k), float32(cx-k), float32(cy-r), float32(cx), float32(cy-r))
-		rasterizer.CubeTo(float32(cx+k), float32(cy-r), float32(cx+r), float32(cy-k), float32(cx+r), float32(cy))
+		curve(float32(cx+r), float32(cy+k), float32(cx+k), float32(cy+r), float32(cx), float32(cy+r))
+		curve(float32(cx-k), float32(cy+r), float32(cx-r), float32(cy+k), float32(cx-r), float32(cy))
+		curve(float32(cx-r), float32(cy-k), float32(cx-k), float32(cy-r), float32(cx), float32(cy-r))
+		curve(float32(cx+k), float32(cy-r), float32(cx+r), float32(cy-k), float32(cx+r), float32(cy))
 	}
 
 	scale := float64(renderSize) / iconCells
@@ -302,7 +332,7 @@ func rasterize(cellValues []int, combination [3]hslColor, renderSize int) *image
 			case pathOpLineTo:
 				rasterizer.LineTo(float32(op.x0), float32(op.y0))
 			case pathOpCubeTo:
-				rasterizer.CubeTo(float32(op.x0), float32(op.y0), float32(op.x1), float32(op.y1), float32(op.x2), float32(op.y2))
+				curve(float32(op.x0), float32(op.y0), float32(op.x1), float32(op.y1), float32(op.x2), float32(op.y2))
 			}
 		}
 		rasterizer.ClosePath()

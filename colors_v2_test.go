@@ -195,3 +195,25 @@ func TestRenderPngV2(t *testing.T) {
 		}
 	}
 }
+
+// Check natural sizes before resampling. These edge pixels distinguish
+// the reference curve from one rounded between the multiply and add.
+func TestV2CurveCoverage(t *testing.T) {
+	for _, sample := range []struct {
+		size, x, y int
+		want       color.RGBA
+	}{
+		{size: 64, x: 1, y: 9, want: color.RGBA{R: 73, G: 119, B: 99, A: 255}},
+		{size: 96, x: 10, y: 23, want: color.RGBA{R: 82, G: 140, B: 100, A: 255}},
+		{size: 96, x: 12, y: 25, want: color.RGBA{R: 83, G: 140, B: 100, A: 255}},
+		{size: 192, x: 29, y: 3, want: color.RGBA{R: 87, G: 149, B: 100, A: 255}},
+	} {
+		rendered, err := RenderImageV2([]byte("urnetwork"), sample.size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rendered.RGBAAt(sample.x, sample.y); got != sample.want {
+			t.Errorf("size %d, pixel (%d, %d): got %v, want %v", sample.size, sample.x, sample.y, got, sample.want)
+		}
+	}
+}
